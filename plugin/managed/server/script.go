@@ -323,7 +323,7 @@ func (h *APIHandler) prepareGatewayDockerRegistration(w http.ResponseWriter, req
 	// ORM registration alone is not sufficient: Console must finish its startup
 	// initialization and system-template setup before a Gateway can register.
 	if !consoleSetup.IsConsoleReady() || !orm.HasHandler() {
-		w.Header().Set("Retry-After", "5")
+		w.Header().Set("Retry-After", "60")
 		h.WriteJSON(w, util.MapStr{
 			"status":    "pending",
 			"code":      "CONSOLE_NOT_READY",

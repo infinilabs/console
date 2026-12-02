@@ -138,6 +138,11 @@ func registerFrameworkAccountBridge() {
 			if err := validateNativeAccountEnabled(adapter, sessionUser); err != nil {
 				return nil, err
 			}
+			// Framework-native tokens do not pass through the legacy Console
+			// claims conversion below. Resolve the user's role permissions before
+			// adding Console's framework-level defaults.
+			sessionUser.UserAssignedPermission = frameworksecurity.GetUserPermissions(sessionUser)
+			rbac.EnsureFrameworkDefaultPermissions(sessionUser)
 			bridgedClaims := frameworksecurity.NewUserClaims()
 			bridgedClaims.UserSessionInfo = sessionUser
 			return bridgedClaims, nil

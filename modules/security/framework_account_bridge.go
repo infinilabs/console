@@ -139,10 +139,10 @@ func registerFrameworkAccountBridge() {
 				return nil, err
 			}
 			// Framework-native tokens do not pass through the legacy Console
-			// claims conversion below. Resolve the user's role permissions before
-			// adding Console's framework-level defaults.
-			sessionUser.UserAssignedPermission = frameworksecurity.GetUserPermissions(sessionUser)
-			rbac.EnsureFrameworkDefaultPermissions(sessionUser)
+			// claims conversion below. Resolve Console roles explicitly: Console's
+			// built-in super role is named "Administrator", while Framework's
+			// native authorization backend only recognizes the role "admin".
+			resolveFrameworkNativeUserPermissions(sessionUser)
 			bridgedClaims := frameworksecurity.NewUserClaims()
 			bridgedClaims.UserSessionInfo = sessionUser
 			return bridgedClaims, nil
@@ -175,6 +175,29 @@ func registerFrameworkAccountBridge() {
 		}
 		token["privilege"] = rbac.CombineUserRoles(user.Roles).Platform
 	})
+}
+
+func resolveFrameworkNativeUserPermissions(sessionUser *frameworksecurity.UserSessionInfo) {
+	if sessionUser == nil {
+		return
+	}
+
+	if hasConsoleAdministratorRole(sessionUser.Roles) {
+		sessionUser.UserAssignedPermission = frameworksecurity.NewUserAssignedPermission(frameworksecurity.GetAllPermissionKeys(), nil)
+	} else {
+		sessionUser.UserAssignedPermission = frameworksecurity.GetUserPermissions(sessionUser)
+	}
+
+	rbac.EnsureFrameworkDefaultPermissions(sessionUser)
+}
+
+func hasConsoleAdministratorRole(roles []string) bool {
+	for _, role := range roles {
+		if role == rbac.RoleAdminName || role == frameworksecurity.RoleAdmin {
+			return true
+		}
+	}
+	return false
 }
 
 func validateNativeAccountEnabled(adapter rbac.Adapter, sessionUser *frameworksecurity.UserSessionInfo) error {

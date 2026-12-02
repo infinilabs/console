@@ -38,6 +38,7 @@ import (
 	model2 "infini.sh/framework/core/model"
 	"infini.sh/framework/core/util"
 	elastic2 "infini.sh/framework/modules/elastic"
+	"infini.sh/license"
 	"os"
 	"strings"
 	_ "time/tzdata"
@@ -252,6 +253,9 @@ func main() {
 
 		module.Start()
 		uiapi.RefreshConsoleSelfAPIProxyUIRoutes()
+		// Register License routes after the generic API-to-UI proxy routes so
+		// the License UI handlers retain their RequirePermission options.
+		license.Init()
 
 		var initFunc = func(startDeferredModules bool) {
 			// check cluster health before initialization, refuse to start if status is red

@@ -93,6 +93,39 @@ func newBridgeTestBinding(t *testing.T) string {
 	return listener.Addr().String()
 }
 
+func TestResolveFrameworkNativeUserPermissionsGrantsConsoleAdministratorLicensePermissions(t *testing.T) {
+	infoPermission := frameworksecurity.GetOrInitPermission("generic", "license", "info")
+	applyPermission := frameworksecurity.GetOrInitPermission("generic", "license", "apply")
+	user := &frameworksecurity.UserSessionInfo{Roles: []string{rbac.RoleAdminName}}
+
+	resolveFrameworkNativeUserPermissions(user)
+
+	if user.UserAssignedPermission == nil {
+		t.Fatal("expected Administrator to receive a permission set")
+	}
+	if !user.UserAssignedPermission.Validate(frameworksecurity.MustRegisterPermissionByKeys([]frameworksecurity.PermissionKey{infoPermission, applyPermission})) {
+		t.Fatalf("expected Administrator to have license info and apply permissions, got %v", user.UserAssignedPermission.GetPermissionKeys())
+	}
+}
+
+func TestResolveFrameworkNativeUserPermissionsDoesNotElevateReadonlyRole(t *testing.T) {
+	infoPermission := frameworksecurity.GetOrInitPermission("generic", "license", "info")
+	applyPermission := frameworksecurity.GetOrInitPermission("generic", "license", "apply")
+	user := &frameworksecurity.UserSessionInfo{Roles: []string{"Readonly"}}
+
+	resolveFrameworkNativeUserPermissions(user)
+
+	if user.UserAssignedPermission == nil {
+		t.Fatal("expected readonly role permission resolution to return a permission set")
+	}
+	if user.UserAssignedPermission.Validate(frameworksecurity.MustRegisterPermissionByKeys([]frameworksecurity.PermissionKey{applyPermission})) {
+		t.Fatal("expected readonly role not to receive license apply permission")
+	}
+	if !user.UserAssignedPermission.Validate(frameworksecurity.MustRegisterPermissionByKeys([]frameworksecurity.PermissionKey{infoPermission})) {
+		t.Fatal("expected Console default license info permission to remain available")
+	}
+}
+
 func TestFrameworkAccountBridgeAcceptsConsoleBearerToken(t *testing.T) {
 	registerFrameworkAccountBridge()
 

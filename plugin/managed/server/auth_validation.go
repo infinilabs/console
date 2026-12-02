@@ -1,9 +1,12 @@
 package server
 
 import (
+	"fmt"
 	"net/http"
+	"runtime/debug"
 	"strings"
 
+	log "github.com/cihub/seelog"
 	agent_common "infini.sh/console/modules/agent/common"
 	"infini.sh/framework/core/global"
 	"infini.sh/framework/core/model"
@@ -13,12 +16,21 @@ import (
 
 const legacyManagedAuthMaxVersion = agent_common.LegacyAgentMaxVersion
 
-func validateManagedAgentRequestAuth(req *http.Request, instance *model.Instance) error {
-	return agent_common.ValidateManagerRequestAuth(
-		req,
-		instance,
-		(*model.BasicAuth)(&global.Env().SystemConfig.Configs.ManagerConfig.BasicAuth),
-	)
+func validateManagedAgentRequestAuth(req *http.Request, instance *model.Instance) (err error) {
+	defer func() {
+		if recovered := recover(); recovered != nil {
+			log.Errorf("panic while validating managed Gateway registration auth: %v\n%s", recovered, debug.Stack())
+			err = fmt.Errorf("failed to validate managed Gateway registration credentials")
+		}
+	}()
+	if instance == nil {
+		return fmt.Errorf("managed instance is nil")
+	}
+	var fallbackBasicAuth *model.BasicAuth
+	if environment := global.Env(); environment != nil {
+		fallbackBasicAuth = (*model.BasicAuth)(&environment.SystemConfig.Configs.ManagerConfig.BasicAuth)
+	}
+	return agent_common.ValidateManagerRequestAuth(req, instance, fallbackBasicAuth)
 }
 
 func validateLegacyCompatibleManagedAgentRequestAuth(req *http.Request, instance *model.Instance) error {

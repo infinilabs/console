@@ -8,7 +8,9 @@ import (
 	"net/url"
 	"strings"
 	"testing"
+	"time"
 
+	agent_common "infini.sh/console/modules/agent/common"
 	"infini.sh/framework/core/api"
 	httprouter "infini.sh/framework/core/api/router"
 	"infini.sh/framework/core/config"
@@ -602,4 +604,60 @@ type assertiveError string
 
 func (e assertiveError) Error() string {
 	return string(e)
+}
+
+func TestRecoverManagedRegisterAuthRequiresConsumedTokenBoundToInstance(t *testing.T) {
+	originalFind := findPendingManagerTokenByValueFunc
+	originalManagerUpsert := upsertInstanceManagerCredentialFunc
+	originalAccessUpsert := upsertInstanceAccessCredentialFunc
+	defer func() {
+		findPendingManagerTokenByValueFunc = originalFind
+		upsertInstanceManagerCredentialFunc = originalManagerUpsert
+		upsertInstanceAccessCredentialFunc = originalAccessUpsert
+	}()
+
+	const managerToken = "bootstrap-manager-token"
+	instance := &model.Instance{}
+	instance.ID = "gateway-instance-1"
+	instance.ManagerCredentialID = "manager-credential-1"
+	pending := &agent_common.PendingRegistrationToken{
+		CredentialID: instance.ManagerCredentialID,
+		TokenHash:    agent_common.HashAgentToken(managerToken),
+		Purpose:      "manager",
+		InstanceID:   instance.ID,
+		Consumed:     true,
+		ExpiresAt:    time.Now().Add(time.Hour).UnixMilli(),
+	}
+	findPendingManagerTokenByValueFunc = func(value string) (*agent_common.PendingRegistrationToken, error) {
+		if value != managerToken {
+			t.Fatalf("unexpected manager token lookup")
+		}
+		return pending, nil
+	}
+	managerUpdated := false
+	accessUpdated := false
+	upsertInstanceManagerCredentialFunc = func(got *model.Instance, value string) error {
+		managerUpdated = got == instance && value == managerToken
+		return nil
+	}
+	upsertInstanceAccessCredentialFunc = func(got *model.Instance, value *common.RegisterToken) error {
+		accessUpdated = got == instance && value == nil
+		return nil
+	}
+
+	req := httptest.NewRequest(http.MethodPost, common.REGISTER_API, nil)
+	req.Header.Set(model.API_TOKEN, managerToken)
+	recovered, err := recoverManagedRegisterAuth(req, instance, instance, nil)
+	if err != nil || !recovered {
+		t.Fatalf("expected recovery to succeed, recovered=%v err=%v", recovered, err)
+	}
+	if !managerUpdated || !accessUpdated {
+		t.Fatalf("expected manager and access credentials to be refreshed, manager=%v access=%v", managerUpdated, accessUpdated)
+	}
+
+	pending.InstanceID = "another-instance"
+	recovered, err = recoverManagedRegisterAuth(req, instance, instance, nil)
+	if err != nil || recovered {
+		t.Fatalf("expected recovery to reject a token bound to another instance, recovered=%v err=%v", recovered, err)
+	}
 }

@@ -272,16 +272,31 @@ func (h APIHandler) registerInstance(w http.ResponseWriter, req *http.Request, p
 				err = validateManagedAgentRequestAuthFunc(req, oldInst)
 			}
 			if err != nil {
-				legacyManagerCredentialMigrated, err = migrateLegacyManagedRegisterAuth(req, obj, oldInst, registerReq.AccessToken)
-				if err != nil {
-					writeRegisterError(http.StatusInternalServerError, err.Error())
+				authErr := err
+				// A setup-time credential-secret migration can invalidate credentials
+				// created by a Gateway that raced the setup wizard. The consumed
+				// one-time registration record retains a hash of the manager token and
+				// binds it to this exact instance, allowing a safe recovery without
+				// trusting an instance ID alone.
+				recovered, recoveryErr := recoverManagedRegisterAuth(req, obj, oldInst, registerReq.AccessToken)
+				if recoveryErr != nil {
+					writeRegisterError(http.StatusInternalServerError, recoveryErr.Error())
 					return
 				}
+				legacyManagerCredentialMigrated = recovered
 				if !legacyManagerCredentialMigrated {
-					if agent_common.IsManagerAuthFailure(err) {
-						writeRegisterError(http.StatusUnauthorized, err.Error())
+					migrated, migrationErr := migrateLegacyManagedRegisterAuth(req, obj, oldInst, registerReq.AccessToken)
+					if migrationErr != nil {
+						writeRegisterError(http.StatusInternalServerError, migrationErr.Error())
+						return
+					}
+					legacyManagerCredentialMigrated = migrated
+				}
+				if !legacyManagerCredentialMigrated {
+					if agent_common.IsManagerAuthFailure(authErr) {
+						writeRegisterError(http.StatusUnauthorized, authErr.Error())
 					} else {
-						writeRegisterError(http.StatusInternalServerError, err.Error())
+						writeRegisterError(http.StatusInternalServerError, authErr.Error())
 					}
 					return
 				}
@@ -360,6 +375,33 @@ func (h APIHandler) registerInstance(w http.ResponseWriter, req *http.Request, p
 	}
 
 	h.WriteAckOKJSON(w)
+}
+
+func recoverManagedRegisterAuth(req *http.Request, current *model.Instance, existing *model.Instance, accessToken *common.RegisterToken) (bool, error) {
+	if req == nil || current == nil || existing == nil {
+		return false, nil
+	}
+	managerToken := strings.TrimSpace(agent_common.ExtractManagerToken(req))
+	if managerToken == "" || strings.TrimSpace(existing.ManagerCredentialID) == "" {
+		return false, nil
+	}
+	pending, err := findPendingManagerTokenByValueFunc(managerToken)
+	if err != nil || pending == nil {
+		return false, err
+	}
+	if pending.Purpose != "manager" || pending.TokenHash != agent_common.HashAgentToken(managerToken) ||
+		!pending.Consumed || strings.TrimSpace(pending.InstanceID) != strings.TrimSpace(existing.ID) ||
+		strings.TrimSpace(pending.CredentialID) != strings.TrimSpace(existing.ManagerCredentialID) ||
+		(pending.ExpiresAt > 0 && time.Now().UnixMilli() > pending.ExpiresAt) {
+		return false, nil
+	}
+	if err := upsertInstanceManagerCredentialFunc(current, managerToken); err != nil {
+		return false, err
+	}
+	if err := upsertInstanceAccessCredentialFunc(current, accessToken); err != nil {
+		return false, err
+	}
+	return true, nil
 }
 
 func migrateLegacyManagedRegisterAuth(req *http.Request, current *model.Instance, existing *model.Instance, accessToken *common.RegisterToken) (bool, error) {

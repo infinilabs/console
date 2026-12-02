@@ -33,6 +33,7 @@ import (
 	"strings"
 	"sync"
 	"testing"
+	"time"
 
 	"infini.sh/console/core/security"
 	api2 "infini.sh/framework/core/api"
@@ -595,4 +596,57 @@ func mustReadSetupDataFile(t *testing.T, name string) []byte {
 		t.Fatalf("failed to read %s: %v", name, err)
 	}
 	return content
+}
+
+func TestInvokeSetupCallbackAsyncRunsMigrationBeforeCallbackAndCompletion(t *testing.T) {
+	previousCallbacks := setupFinishedCallback
+	previousOnce := setupCallbackOnce
+	defer func() {
+		setupFinishedCallback = previousCallbacks
+		setupCallbackOnce = previousOnce
+	}()
+	setupFinishedCallback = nil
+	setupCallbackOnce = sync.Once{}
+
+	completed := make(chan string, 3)
+	RegisterSetupCallback(func() { completed <- "callback" })
+	InvokeSetupCallbackAsync(func() error {
+		completed <- "migration"
+		return nil
+	}, func() { completed <- "ready" })
+
+	want := []string{"migration", "callback", "ready"}
+	for _, expected := range want {
+		select {
+		case actual := <-completed:
+			if actual != expected {
+				t.Fatalf("unexpected setup initialization order: got %q, want %q", actual, expected)
+			}
+		case <-time.After(5 * time.Second):
+			t.Fatalf("timed out waiting for %q", expected)
+		}
+	}
+}
+
+func TestSystemTemplateReadinessRequiresEveryTemplate(t *testing.T) {
+	completedSystemTemplates.Lock()
+	previous := completedSystemTemplates.names
+	completedSystemTemplates.names = make(map[string]bool)
+	completedSystemTemplates.Unlock()
+	defer func() {
+		completedSystemTemplates.Lock()
+		completedSystemTemplates.names = previous
+		completedSystemTemplates.Unlock()
+	}()
+
+	for _, name := range []string{"template_ilm", "insight", "alerting", "agent"} {
+		markSystemTemplateInitialized(name)
+	}
+	if areSystemTemplatesInitialized() {
+		t.Fatal("expected readiness to remain false until the view template completes")
+	}
+	markSystemTemplateInitialized("view")
+	if !areSystemTemplatesInitialized() {
+		t.Fatal("expected readiness after all required system templates complete")
+	}
 }

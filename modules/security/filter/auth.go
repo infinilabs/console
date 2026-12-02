@@ -57,6 +57,8 @@ func (f *AuthFilter) ApplyFilter(
 	}
 }
 
+var getConsoleUIUserPermissions = frameworksecurity.GetUserPermissions
+
 func prepareConsoleUIUser(sessionUser *frameworksecurity.UserSessionInfo) *frameworksecurity.UserSessionInfo {
 	if sessionUser == nil {
 		return nil
@@ -67,14 +69,16 @@ func prepareConsoleUIUser(sessionUser *frameworksecurity.UserSessionInfo) *frame
 	if sessionUser.UserAssignedPermission != nil {
 		cloned.UserAssignedPermission = frameworksecurity.NewUserAssignedPermission(sessionUser.UserAssignedPermission.GetPermissionKeys(), nil)
 	}
-	consolesecurity.EnsureFrameworkDefaultPermissions(&cloned)
-
 	if hasConsoleAdminRole(cloned.Roles) {
 		cloned.UserAssignedPermission = frameworksecurity.NewUserAssignedPermission(frameworksecurity.GetAllPermissionKeys(), nil)
-		return &cloned
+	} else {
+		cloned.UserAssignedPermission = getConsoleUIUserPermissions(&cloned)
 	}
 
-	cloned.UserAssignedPermission = frameworksecurity.GetUserPermissions(&cloned)
+	// GetUserPermissions may return a cached permission set and replace the
+	// permissions copied from the Console token. Add Console's framework-level
+	// defaults only after that resolution so license info remains accessible.
+	consolesecurity.EnsureFrameworkDefaultPermissions(&cloned)
 	return &cloned
 }
 

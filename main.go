@@ -303,6 +303,9 @@ func main() {
 
 		if !global.Env().SetupRequired() {
 			initFunc(false)
+			// Existing installations have already completed the setup wizard. Refresh
+			// Console system templates first, then allow managed Gateway registration.
+			setup1.MarkConsoleReady()
 		} else {
 			setup1.RegisterSetupCallback(func() {
 				initFunc(true)

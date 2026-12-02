@@ -39,6 +39,7 @@ import (
 	consolecore "infini.sh/console/core"
 	"infini.sh/console/core/security"
 	"infini.sh/console/modules/agent/common"
+	consoleSetup "infini.sh/console/plugin/setup"
 	httprouter "infini.sh/framework/core/api/router"
 	frameworkconfig "infini.sh/framework/core/config"
 	"infini.sh/framework/core/env"
@@ -319,16 +320,15 @@ func (h *APIHandler) prepareRegistration(w http.ResponseWriter, req *http.Reques
 // prepareGatewayDockerRegistration returns the same one-time manager token and
 // client certificate material used by the binary installer, for Docker bootstrap.
 func (h *APIHandler) prepareGatewayDockerRegistration(w http.ResponseWriter, req *http.Request, ps httprouter.Params) {
-	// The HTTP server can become available before the Console ORM backend is
-	// registered. Treat this as a temporary readiness condition so managed
-	// Gateway containers can keep retrying instead of failing with a panic/500.
-	if !orm.HasHandler() {
+	// ORM registration alone is not sufficient: Console must finish its startup
+	// initialization and system-template setup before a Gateway can register.
+	if !consoleSetup.IsConsoleReady() || !orm.HasHandler() {
 		w.Header().Set("Retry-After", "5")
 		h.WriteJSON(w, util.MapStr{
 			"status":    "pending",
 			"code":      "CONSOLE_NOT_READY",
 			"retryable": true,
-			"message":   "Console ORM is not ready; retry Gateway registration later",
+			"message":   "Console initialization is not complete; retry Gateway registration later",
 		}, http.StatusServiceUnavailable)
 		return
 	}

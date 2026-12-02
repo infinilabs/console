@@ -237,6 +237,9 @@ func UpdateTokenCredential(credentialID, name string, tags []string, tokenValue 
 	cred.Name = name
 	cred.Type = credential.Token
 	cred.Tags = normalizeCredentialTags(tags)
+	// Updating the token value is an explicit credential rotation/refresh;
+	// the refreshed credential must become usable again.
+	cred.Invalid = false
 	cred.Payload = map[string]interface{}{
 		credential.Token: map[string]interface{}{
 			"value": strings.TrimSpace(tokenValue),

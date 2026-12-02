@@ -116,6 +116,33 @@ func (module *Module) Setup() {
 var setupFinishedCallback = []func(){}
 var setupCallbackOnce sync.Once
 var setupInitializeRunning uint32
+var consoleReady uint32
+var completedSystemTemplates = struct {
+	sync.Mutex
+	names map[string]bool
+}{names: make(map[string]bool)}
+
+func markSystemTemplateInitialized(name string) bool {
+	completedSystemTemplates.Lock()
+	defer completedSystemTemplates.Unlock()
+	completedSystemTemplates.names[name] = true
+	for _, required := range []string{"template_ilm", "insight", "alerting", "agent", "view"} {
+		if !completedSystemTemplates.names[required] {
+			return false
+		}
+	}
+	return true
+}
+
+// IsConsoleReady reports whether Console has completed the initialization required by managed Gateway registration.
+func IsConsoleReady() bool {
+	return atomic.LoadUint32(&consoleReady) == 1
+}
+
+// MarkConsoleReady marks Console ready only after its startup/template initialization has completed.
+func MarkConsoleReady() {
+	atomic.StoreUint32(&consoleReady, 1)
+}
 
 func RegisterSetupCallback(f func()) {
 	setupFinishedCallback = append(setupFinishedCallback, f)
@@ -702,6 +729,10 @@ func (module *Module) initialize(w http.ResponseWriter, r *http.Request, ps http
 		return
 	}
 	defer releaseSetupInitialization()
+	// Capture the cutoff before setup starts. Credentials created while setup is
+	// running (for example, Gateway bootstrap tokens) must not be invalidated by
+	// the legacy-secret migration that runs asynchronously at the end.
+	credentialInvalidationCutoff := time.Now()
 	request := &SetupRequest{}
 	err := module.DecodeJSON(r, request)
 	if err != nil {
@@ -962,7 +993,7 @@ func (module *Module) initialize(w http.ResponseWriter, r *http.Request, ps http
 	InvokeSetupCallbackAsync()
 
 	//update credential state in background to avoid blocking setup response
-	go updateCredentialState(secretMismatch)
+	go updateCredentialState(secretMismatch, credentialInvalidationCutoff)
 
 	success = true
 }
@@ -1064,12 +1095,12 @@ func createCred(name, username, password string) string {
 	return cred.ID
 }
 
-func updateCredentialState(secretMismatch bool) {
+func updateCredentialState(secretMismatch bool, cutoff time.Time) {
 	q := util.MapStr{
 		"query": util.MapStr{
 			"range": util.MapStr{
 				"created": util.MapStr{
-					"lte": "now-30s",
+					"lte": cutoff.Format(time.RFC3339Nano),
 				},
 			},
 		},
@@ -1366,6 +1397,14 @@ func (module *Module) initializeTemplate(w http.ResponseWriter, r *http.Request,
 			}, http.StatusOK)
 			return
 		}
+	}
+
+	// Only report ready after every required system template has succeeded. The
+	// wizard allows individual tasks to be skipped, so checking only the final
+	// "view" task would incorrectly mark a partially initialized Console ready.
+	if markSystemTemplateInitialized(request.InitializeTemplate) {
+		MarkConsoleReady()
+		log.Info("Console system templates are initialized; managed Gateway registration is ready")
 	}
 
 	module.WriteJSON(w, util.MapStr{

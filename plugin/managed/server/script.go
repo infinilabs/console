@@ -319,6 +319,20 @@ func (h *APIHandler) prepareRegistration(w http.ResponseWriter, req *http.Reques
 // prepareGatewayDockerRegistration returns the same one-time manager token and
 // client certificate material used by the binary installer, for Docker bootstrap.
 func (h *APIHandler) prepareGatewayDockerRegistration(w http.ResponseWriter, req *http.Request, ps httprouter.Params) {
+	// The HTTP server can become available before the Console ORM backend is
+	// registered. Treat this as a temporary readiness condition so managed
+	// Gateway containers can keep retrying instead of failing with a panic/500.
+	if !orm.HasHandler() {
+		w.Header().Set("Retry-After", "5")
+		h.WriteJSON(w, util.MapStr{
+			"status":    "pending",
+			"code":      "CONSOLE_NOT_READY",
+			"retryable": true,
+			"message":   "Console ORM is not ready; retry Gateway registration later",
+		}, http.StatusServiceUnavailable)
+		return
+	}
+
 	gwCfg := getGatewayConfig()
 	if gwCfg == nil || gwCfg.Setup == nil {
 		h.WriteError(w, "gateway setup config was not found", http.StatusInternalServerError)

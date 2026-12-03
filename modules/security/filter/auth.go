@@ -90,6 +90,14 @@ func prepareConsoleUIUser(sessionUser *frameworksecurity.UserSessionInfo) *frame
 		cloned.UserAssignedPermission = frameworksecurity.NewUserAssignedPermission(sessionUser.UserAssignedPermission.GetPermissionKeys(), nil)
 	}
 	if hasConsoleAdminRole(cloned.Roles) {
+		// Console's built-in superuser role is named "Administrator", while
+		// Framework's PermissionFilter only recognizes the role "admin" for
+		// its administrator bypass. Normalize the role on this request-local
+		// copy so Console administrators are treated consistently by every
+		// Framework UI permission check.
+		if !hasFrameworkAdminRole(cloned.Roles) {
+			cloned.Roles = append(cloned.Roles, frameworksecurity.RoleAdmin)
+		}
 		cloned.UserAssignedPermission = frameworksecurity.NewUserAssignedPermission(frameworksecurity.GetAllPermissionKeys(), nil)
 	} else {
 		cloned.UserAssignedPermission = getConsoleUIUserPermissions(&cloned)
@@ -100,6 +108,15 @@ func prepareConsoleUIUser(sessionUser *frameworksecurity.UserSessionInfo) *frame
 	// defaults only after that resolution so license info remains accessible.
 	consolesecurity.EnsureFrameworkDefaultPermissions(&cloned)
 	return &cloned
+}
+
+func hasFrameworkAdminRole(roles []string) bool {
+	for _, role := range roles {
+		if role == frameworksecurity.RoleAdmin {
+			return true
+		}
+	}
+	return false
 }
 
 func hasConsoleAdminRole(roles []string) bool {

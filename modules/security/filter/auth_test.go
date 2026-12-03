@@ -3,6 +3,7 @@ package filter
 import (
 	"testing"
 
+	consolesecurity "infini.sh/console/core/security"
 	frameworksecurity "infini.sh/framework/core/security"
 )
 
@@ -36,5 +37,26 @@ func TestPrepareConsoleUIUserKeepsDefaultLicensePermissionAfterRoleResolution(t 
 func TestConsoleAuthFilterRunsAfterFrameworkAuthFilter(t *testing.T) {
 	if got, want := (&AuthFilter{}).GetPriority(), 201; got != want {
 		t.Fatalf("expected Console auth filter priority %d to run after Framework auth filter priority 200, got %d", want, got)
+	}
+}
+
+func TestPrepareConsoleUIUserGrantsLicenseInfoToAdministrator(t *testing.T) {
+	licenseInfo := frameworksecurity.GetOrInitPermission("generic", "license", "info")
+	user := &frameworksecurity.UserSessionInfo{
+		Provider: frameworksecurity.DefaultNativeAuthBackend,
+		Login:    "admin",
+		Roles:    []string{consolesecurity.RoleAdminName},
+	}
+
+	enriched := prepareConsoleUIUser(user)
+	if enriched == nil || enriched.UserAssignedPermission == nil {
+		t.Fatal("expected Console Administrator to receive a resolved permission set")
+	}
+	if !hasFrameworkAdminRole(enriched.Roles) {
+		t.Fatalf("expected Console Administrator to map to Framework admin role, got %v", enriched.Roles)
+	}
+	permissionID := frameworksecurity.MustRegisterPermissionByKeys([]frameworksecurity.PermissionKey{licenseInfo})[0]
+	if !enriched.UserAssignedPermission.ValidateFor(permissionID) {
+		t.Fatalf("expected Console Administrator to have license info permission, got %v", enriched.UserAssignedPermission.GetPermissionKeys())
 	}
 }

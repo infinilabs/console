@@ -7,6 +7,8 @@ APP_CONFIG := $(APP_NAME).yml
 APP_EOLDate ?= "2027-12-31T10:10:10Z"
 APP_STATIC_FOLDER := .public
 APP_STATIC_PACKAGE := public
+# Agent/Gateway archives are served from .public at runtime, but must not be embedded in Console VFS.
+APP_STATIC_IGNORE := static.go|.DS_Store|^(agent|gateway)/stable(/|$$)
 APP_UI_FOLDER := ui
 APP_PLUGIN_FOLDER := plugin
 GOBUILD_FLAGS += -trimpath

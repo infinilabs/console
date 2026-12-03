@@ -24,6 +24,7 @@
 package core
 
 import (
+	log "github.com/cihub/seelog"
 	rbac "infini.sh/console/core/security"
 	"infini.sh/framework/core/api"
 	httprouter "infini.sh/framework/core/api/router"
@@ -49,6 +50,15 @@ func (handler Handler) IndexRequired(h httprouter.Handle, route ...string) httpr
 
 			err = rbac.ValidateIndex(indexReq, newRole)
 			if err != nil {
+				log.Warn("Console API index permission denied: method=", r.Method,
+					", path=", r.URL.Path,
+					", user_id=", claims.ShortUser.UserId,
+					", login=", claims.ShortUser.Username,
+					", roles=", claims.ShortUser.Roles,
+					", cluster=", indexReq.Cluster,
+					", index=", indexReq.Index,
+					", privileges=", indexReq.Privilege,
+					", reason=", err)
 				handler.WriteError(w, err.Error(), http.StatusForbidden)
 				return
 			}
@@ -73,6 +83,14 @@ func (handler Handler) ClusterRequired(h httprouter.Handle, route ...string) htt
 			newRole := rbac.CombineUserRoles(claims.Roles)
 			err = rbac.ValidateCluster(clusterReq, newRole)
 			if err != nil {
+				log.Warn("Console API cluster privilege denied: method=", r.Method,
+					", path=", r.URL.Path,
+					", user_id=", claims.ShortUser.UserId,
+					", login=", claims.ShortUser.Username,
+					", roles=", claims.ShortUser.Roles,
+					", cluster=", clusterReq.Cluster,
+					", privileges=", clusterReq.Privilege,
+					", reason=", err)
 				handler.WriteError(w, err.Error(), http.StatusForbidden)
 				return
 			}

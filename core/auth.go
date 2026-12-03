@@ -27,6 +27,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	log "github.com/cihub/seelog"
 	cerr "infini.sh/console/core/errors"
 	"infini.sh/console/core/security"
 	"infini.sh/framework/core/api"
@@ -84,6 +85,14 @@ func (handler Handler) RequirePermission(h httprouter.Handle, permissions ...str
 			}
 			err = security.ValidatePermission(claims, permissions)
 			if err != nil {
+				log.Warn("Console API permission denied: method=", r.Method,
+					", path=", r.URL.Path,
+					", user_id=", claims.ShortUser.UserId,
+					", login=", claims.ShortUser.Username,
+					", provider=", claims.ShortUser.Provider,
+					", roles=", claims.ShortUser.Roles,
+					", required_permissions=", permissions,
+					", reason=", err)
 				handler.WriteError(w, err.Error(), http.StatusForbidden)
 				return
 			}

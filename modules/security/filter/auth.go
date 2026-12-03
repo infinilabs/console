@@ -20,7 +20,12 @@ type AuthFilter struct {
 }
 
 func (f *AuthFilter) GetPriority() int {
-	return 200
+	// Framework's AuthFilter runs at priority 200. The filter chain is wrapped
+	// in descending priority order, so this higher priority makes Framework
+	// authentication run first and Console permission enrichment run second.
+	// Keeping these priorities distinct avoids nondeterministic ordering from
+	// sort.Slice when both filters previously used 200.
+	return 201
 }
 
 func (f *AuthFilter) ApplyFilter(
@@ -42,7 +47,22 @@ func (f *AuthFilter) ApplyFilter(
 		}
 
 		if sessionUser != nil && sessionUser.IsValid() {
-			r = r.WithContext(frameworksecurity.AddUserToContext(r.Context(), prepareConsoleUIUser(sessionUser)))
+			consoleUser := prepareConsoleUIUser(sessionUser)
+			if global.Env().IsDebug && consoleUser != nil {
+				permissionCount := 0
+				if consoleUser.UserAssignedPermission != nil {
+					permissionCount = len(consoleUser.UserAssignedPermission.GetPermissionKeys())
+				}
+				log.Debug("console UI auth enriched: method=", method,
+					", route=", pattern,
+					", user_id=", consoleUser.UserID,
+					", provider=", consoleUser.Provider,
+					", login=", consoleUser.Login,
+					", roles=", consoleUser.Roles,
+					", permission_count=", permissionCount,
+					", administrator=", hasConsoleAdminRole(consoleUser.Roles))
+			}
+			r = r.WithContext(frameworksecurity.AddUserToContext(r.Context(), consoleUser))
 		}
 
 		if !options.OptionLogin {

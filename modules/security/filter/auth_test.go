@@ -32,3 +32,9 @@ func TestPrepareConsoleUIUserKeepsDefaultLicensePermissionAfterRoleResolution(t 
 	}
 	t.Fatalf("expected default license info permission %q after role resolution, got %v", want, user.UserAssignedPermission.GetPermissionKeys())
 }
+
+func TestConsoleAuthFilterRunsAfterFrameworkAuthFilter(t *testing.T) {
+	if got, want := (&AuthFilter{}).GetPriority(), 201; got != want {
+		t.Fatalf("expected Console auth filter priority %d to run after Framework auth filter priority 200, got %d", want, got)
+	}
+}

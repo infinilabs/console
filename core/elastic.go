@@ -24,19 +24,22 @@
 package core
 
 import (
+	log "github.com/cihub/seelog"
 	rbac "infini.sh/console/core/security"
 	"infini.sh/framework/core/api"
 	httprouter "infini.sh/framework/core/api/router"
 	"infini.sh/framework/core/radix"
 	"infini.sh/framework/core/util"
 	"net/http"
+	"sort"
+	"strings"
 )
 
 func (handler Handler) IndexRequired(h httprouter.Handle, route ...string) httprouter.Handle {
 
 	return func(w http.ResponseWriter, r *http.Request, ps httprouter.Params) {
 		if api.IsAuthEnable() {
-			claims, err := rbac.ValidateLogin(r.Header.Get("Authorization"))
+			claims, err := rbac.ValidateLoginFromRequest(r)
 			if err != nil {
 				handler.WriteError(w, err.Error(), http.StatusUnauthorized)
 				return
@@ -47,6 +50,15 @@ func (handler Handler) IndexRequired(h httprouter.Handle, route ...string) httpr
 
 			err = rbac.ValidateIndex(indexReq, newRole)
 			if err != nil {
+				log.Warn("Console API index permission denied: method=", r.Method,
+					", path=", r.URL.Path,
+					", user_id=", claims.ShortUser.UserId,
+					", login=", claims.ShortUser.Username,
+					", roles=", claims.ShortUser.Roles,
+					", cluster=", indexReq.Cluster,
+					", index=", indexReq.Index,
+					", privileges=", indexReq.Privilege,
+					", reason=", err)
 				handler.WriteError(w, err.Error(), http.StatusForbidden)
 				return
 			}
@@ -61,7 +73,7 @@ func (handler Handler) ClusterRequired(h httprouter.Handle, route ...string) htt
 	return func(w http.ResponseWriter, r *http.Request, ps httprouter.Params) {
 
 		if api.IsAuthEnable() {
-			claims, err := rbac.ValidateLogin(r.Header.Get("Authorization"))
+			claims, err := rbac.ValidateLoginFromRequest(r)
 			if err != nil {
 				handler.WriteError(w, err.Error(), http.StatusUnauthorized)
 				return
@@ -71,12 +83,57 @@ func (handler Handler) ClusterRequired(h httprouter.Handle, route ...string) htt
 			newRole := rbac.CombineUserRoles(claims.Roles)
 			err = rbac.ValidateCluster(clusterReq, newRole)
 			if err != nil {
+				log.Warn("Console API cluster privilege denied: method=", r.Method,
+					", path=", r.URL.Path,
+					", user_id=", claims.ShortUser.UserId,
+					", login=", claims.ShortUser.Username,
+					", roles=", claims.ShortUser.Roles,
+					", cluster=", clusterReq.Cluster,
+					", privileges=", clusterReq.Privilege,
+					", reason=", err)
 				handler.WriteError(w, err.Error(), http.StatusForbidden)
 				return
 			}
 		}
 
 		h(w, r, ps)
+	}
+}
+
+func normalizeClusterIDs(clusterIDs []string) []string {
+	if len(clusterIDs) == 0 {
+		return nil
+	}
+
+	seen := map[string]struct{}{}
+	normalized := make([]string, 0, len(clusterIDs))
+	for _, clusterID := range clusterIDs {
+		clusterID = strings.TrimSpace(clusterID)
+		if clusterID == "" {
+			continue
+		}
+		if _, ok := seen[clusterID]; ok {
+			continue
+		}
+		seen[clusterID] = struct{}{}
+		normalized = append(normalized, clusterID)
+	}
+	if len(normalized) == 0 {
+		return nil
+	}
+	sort.Strings(normalized)
+	return normalized
+}
+
+func buildClusterFilter(field string, clusterIDs []string) util.MapStr {
+	clusterIDs = normalizeClusterIDs(clusterIDs)
+	if len(clusterIDs) == 0 {
+		return nil
+	}
+	return util.MapStr{
+		"terms": util.MapStr{
+			field: clusterIDs,
+		},
 	}
 }
 
@@ -88,21 +145,18 @@ func (handler Handler) GetClusterFilter(r *http.Request, field string) (util.Map
 	if hasAllPrivilege {
 		return nil, true
 	}
+	clusterIds = normalizeClusterIDs(clusterIds)
 	if len(clusterIds) == 0 {
 		return nil, false
 	}
-	return util.MapStr{
-		"terms": util.MapStr{
-			field: clusterIds,
-		},
-	}, false
+	return buildClusterFilter(field, clusterIds), false
 }
 func (handler Handler) GetAllowedClusters(r *http.Request) ([]string, bool) {
 	if !api.IsAuthEnable() {
 		return nil, true
 	}
 	hasAllPrivilege, clusterIds := rbac.GetCurrentUserCluster(r)
-	return clusterIds, hasAllPrivilege
+	return normalizeClusterIDs(clusterIds), hasAllPrivilege
 }
 
 func (handler Handler) GetAllowedIndices(r *http.Request, clusterID string) ([]string, bool) {
@@ -134,7 +188,7 @@ func (handler Handler) ValidateProxyRequest(req *http.Request, clusterID string)
 	if !api.IsAuthEnable() {
 		return false, "", nil
 	}
-	claims, err := rbac.ValidateLogin(req.Header.Get("Authorization"))
+	claims, err := rbac.ValidateLoginFromRequest(req)
 	if err != nil {
 		return false, "", err
 	}
@@ -176,9 +230,9 @@ func (handler Handler) GetCurrentUserIndex(req *http.Request) (bool, map[string]
 	if !api.IsAuthEnable() {
 		return true, nil
 	}
-	ctxVal := req.Context().Value("user")
-	if userClaims, ok := ctxVal.(*rbac.UserClaims); ok {
-		roles := userClaims.Roles
+	user, err := rbac.FromUserContext(req.Context())
+	if err == nil && user != nil {
+		roles := user.Roles
 		var realIndex = map[string][]string{}
 		for _, roleName := range roles {
 			role, ok := rbac.RoleMap[roleName]
@@ -199,10 +253,9 @@ func (handler Handler) GetCurrentUserIndex(req *http.Request) (bool, map[string]
 }
 
 func (handler Handler) GetCurrentUserClusterIndex(req *http.Request, clusterID string) (bool, []string) {
-	ctxVal := req.Context().Value("user")
-	if userClaims, ok := ctxVal.(*rbac.UserClaims); ok {
-		return rbac.GetRoleIndex(userClaims.Roles, clusterID)
-	} else {
-		panic("user context value not found")
+	user, err := rbac.FromUserContext(req.Context())
+	if err == nil && user != nil {
+		return rbac.GetRoleIndex(user.Roles, clusterID)
 	}
+	return false, nil
 }

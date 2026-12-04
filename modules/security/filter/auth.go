@@ -19,6 +19,8 @@ type AuthFilter struct {
 	api.Handler
 }
 
+func (f *AuthFilter) TraceName() string { return "console-auth" }
+
 func (f *AuthFilter) GetPriority() int {
 	// Framework's AuthFilter runs at priority 200. The filter chain is wrapped
 	// in descending priority order, so this higher priority makes Framework

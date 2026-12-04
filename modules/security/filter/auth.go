@@ -40,7 +40,11 @@ func (f *AuthFilter) ApplyFilter(
 	}
 
 	return func(w http.ResponseWriter, r *http.Request, ps httprouter.Params) {
-		sessionUser, err := frameworksecurity.ValidateLogin(w, r)
+		// Framework's AuthFilter has already authenticated the request and
+		// attached the resolved session to its context. Reuse that identity
+		// so permission enrichment operates on the exact user authenticated
+		// by the preceding Framework filter.
+		sessionUser, err := consoleUIUserFromRequest(w, r)
 
 		if global.Env().IsDebug {
 			log.Debug(method, ",", pattern, ",", sessionUser, ",", err)
@@ -78,6 +82,15 @@ func (f *AuthFilter) ApplyFilter(
 }
 
 var getConsoleUIUserPermissions = frameworksecurity.GetUserPermissions
+
+func consoleUIUserFromRequest(w http.ResponseWriter, req *http.Request) (*frameworksecurity.UserSessionInfo, error) {
+	if req != nil {
+		if sessionUser, err := frameworksecurity.GetUserFromRequest(req); err == nil && sessionUser != nil && sessionUser.IsValid() {
+			return sessionUser, nil
+		}
+	}
+	return frameworksecurity.ValidateLogin(w, req)
+}
 
 func prepareConsoleUIUser(sessionUser *frameworksecurity.UserSessionInfo) *frameworksecurity.UserSessionInfo {
 	if sessionUser == nil {

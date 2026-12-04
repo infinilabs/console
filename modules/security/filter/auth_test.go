@@ -149,3 +149,44 @@ func TestConsoleUIPermissionFilterAllowsAdministratorAndRejectsReadonly(t *testi
 		})
 	}
 }
+
+func TestConsoleAuthFilterReusesFrameworkAuthenticatedContext(t *testing.T) {
+	originalAuthEnabled := global.Env().SystemConfig.WebAppConfig.Security.Enabled
+	global.Env().SystemConfig.WebAppConfig.Security.Enabled = true
+	t.Cleanup(func() {
+		global.Env().SystemConfig.WebAppConfig.Security.Enabled = originalAuthEnabled
+	})
+
+	sessionUser := &frameworksecurity.UserSessionInfo{
+		Provider: frameworksecurity.DefaultNativeAuthBackend,
+		Login:    "admin",
+		UserID:   "context-admin",
+		Roles:    []string{consolesecurity.RoleAdminName},
+	}
+	req := httptest.NewRequest(http.MethodGet, "/_license/info", nil)
+	req = req.WithContext(frameworksecurity.AddUserToContext(req.Context(), sessionUser))
+	resp := httptest.NewRecorder()
+
+	options := &api2.HandlerOptions{}
+	api2.RequireLogin()(options)
+	api2.RequirePermission(frameworksecurity.GetOrInitPermission("generic", "license", "info"))(options)
+
+	called := false
+	handler := (&AuthFilter{}).ApplyFilter(http.MethodGet, "/_license/info", options,
+		func(w http.ResponseWriter, r *http.Request, _ httprouter.Params) {
+			called = true
+			user, err := frameworksecurity.GetUserFromRequest(r)
+			if err != nil {
+				t.Errorf("get enriched user from request context: %v", err)
+				return
+			}
+			if !hasFrameworkAdminRole(user.Roles) {
+				t.Errorf("expected Console Administrator to be mapped to Framework admin, got %v", user.Roles)
+			}
+		})
+	handler(resp, req, nil)
+
+	if !called {
+		t.Fatalf("expected Console auth filter to continue using the Framework-authenticated context user, got HTTP %d: %s", resp.Code, resp.Body.String())
+	}
+}

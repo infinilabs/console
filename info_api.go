@@ -34,7 +34,7 @@ import (
 
 func init() {
 	api.HandleAPIMethod(api.GET, "/_info", sanitizedInfoAPIHandler)
-	api.HandleUIMethod(api.GET, "/_info", sanitizedInfoAPIHandler, api.RequireLogin())
+	api.HandleUIMethod(api.GET, "/_info", sanitizedInfoAPIHandler, api.AllowPublicAccess())
 }
 
 func sanitizedInfoAPIHandler(w http.ResponseWriter, req *http.Request, ps httprouter.Params) {

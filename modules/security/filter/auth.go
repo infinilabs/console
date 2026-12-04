@@ -40,6 +40,10 @@ func (f *AuthFilter) ApplyFilter(
 	}
 
 	return func(w http.ResponseWriter, r *http.Request, ps httprouter.Params) {
+		traceID := frameworksecurity.AuthTraceID(r)
+		if global.Env().IsDebug {
+			log.Debug("auth-trace stage=console-auth-enter trace_id=", traceID, " method=", method, " route=", pattern, " context_user_present=", traceContextUserPresent(r))
+		}
 		// Framework's AuthFilter has already authenticated the request and
 		// attached the resolved session to its context. Reuse that identity
 		// so permission enrichment operates on the exact user authenticated
@@ -47,7 +51,13 @@ func (f *AuthFilter) ApplyFilter(
 		sessionUser, err := consoleUIUserFromRequest(w, r)
 
 		if global.Env().IsDebug {
-			log.Debug(method, ",", pattern, ",", sessionUser, ",", err)
+			if sessionUser == nil {
+				log.Debug("auth-trace stage=console-auth-resolve trace_id=", traceID, " method=", method, " route=", pattern, " result=missing error=", err)
+			} else {
+				log.Debug("auth-trace stage=console-auth-resolve trace_id=", traceID, " method=", method, " route=", pattern,
+					" user_id=", sessionUser.UserID, " login=", sessionUser.Login, " provider=", sessionUser.Provider, " roles=", sessionUser.Roles,
+					" permission_count=", tracePermissionCount(sessionUser), " valid=", sessionUser.IsValid(), " error=", err)
+			}
 		}
 
 		if sessionUser != nil && sessionUser.IsValid() {
@@ -57,7 +67,7 @@ func (f *AuthFilter) ApplyFilter(
 				if consoleUser.UserAssignedPermission != nil {
 					permissionCount = len(consoleUser.UserAssignedPermission.GetPermissionKeys())
 				}
-				log.Debug("console UI auth enriched: method=", method,
+				log.Debug("auth-trace stage=console-auth-enriched trace_id=", traceID, " method=", method,
 					", route=", pattern,
 					", user_id=", consoleUser.UserID,
 					", provider=", consoleUser.Provider,
@@ -67,10 +77,14 @@ func (f *AuthFilter) ApplyFilter(
 					", administrator=", hasConsoleAdminRole(consoleUser.Roles))
 			}
 			r = r.WithContext(frameworksecurity.AddUserToContext(r.Context(), consoleUser))
+			if global.Env().IsDebug {
+				log.Debug("auth-trace stage=console-context-attached trace_id=", traceID, " method=", method, " route=", pattern, " user_id=", consoleUser.UserID, " roles=", consoleUser.Roles, " permission_count=", tracePermissionCount(consoleUser))
+			}
 		}
 
 		if !options.OptionLogin {
 			if err != nil || sessionUser == nil || !sessionUser.IsValid() {
+				log.Warn("auth-trace stage=console-auth result=reject trace_id=", traceID, " method=", method, " route=", pattern, " session_user_present=", sessionUser != nil, " error=", err)
 				o := api.PrepareErrorJson("invalid login", http.StatusUnauthorized)
 				f.WriteJSON(w, o, http.StatusUnauthorized)
 				return
@@ -139,4 +153,16 @@ func hasConsoleAdminRole(roles []string) bool {
 		}
 	}
 	return false
+}
+
+func traceContextUserPresent(req *http.Request) bool {
+	user, err := frameworksecurity.GetUserFromRequest(req)
+	return err == nil && user != nil
+}
+
+func tracePermissionCount(user *frameworksecurity.UserSessionInfo) int {
+	if user == nil || user.UserAssignedPermission == nil {
+		return 0
+	}
+	return len(user.UserAssignedPermission.GetPermissionKeys())
 }

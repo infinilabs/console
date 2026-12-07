@@ -356,11 +356,11 @@ PUT _ilm/policy/ilm_$[[SETUP_INDEX_PREFIX]]rollup-30days-retention
         "min_age": "0ms"
       },
       "delete": {
-        "min_age": "30d",
+        "min_age": "$[[SETUP_ROLLUP_RETENTION]]",
         "actions": {
           "delete": {
             "timestamp_field": "timestamp.date_histogram",
-            "min_data_age": "30d"
+            "min_data_age": "$[[SETUP_ROLLUP_RETENTION]]"
           }
         }
       }

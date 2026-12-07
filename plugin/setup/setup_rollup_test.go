@@ -27,19 +27,42 @@ import "testing"
 
 func TestNormalizeRollupRetention(t *testing.T) {
 	cases := map[string]string{
-		"":       "30d",
+		"":       "7d",
 		"90d":    "90d",
 		" 120d ": "120d",
 		"48h":    "48h",
-		"0d":     "30d",
-		"90":     "30d",
-		"90days": "30d",
-		"1d\"}}": "30d",
-		"-5d":    "30d",
+		"0d":     "7d",
+		"90":     "7d",
+		"90days": "7d",
+		"2w":     "7d",
+		"1d\"}}": "7d",
+		"-5d":    "7d",
 	}
 	for in, want := range cases {
-		if got := normalizeRollupRetention(in); got != want {
+		if got := normalizeRollupRetention("retention", in, "7d"); got != want {
 			t.Errorf("normalizeRollupRetention(%q) = %q, want %q", in, got, want)
+		}
+	}
+}
+
+func TestResolveRollupRetentions(t *testing.T) {
+	cases := []struct {
+		name                      string
+		cfg                       rollupRetentionConfig
+		wantRetention             string
+		wantIndexMetricsRetention string
+	}{
+		{"defaults", rollupRetentionConfig{}, "30d", "30d"},
+		{"shared only applies to index metrics", rollupRetentionConfig{Retention: "60d"}, "60d", "60d"},
+		{"override only", rollupRetentionConfig{IndexMetricsRetention: "120d"}, "30d", "120d"},
+		{"both", rollupRetentionConfig{Retention: "14d", IndexMetricsRetention: "120d"}, "14d", "120d"},
+		{"invalid shared falls back to default", rollupRetentionConfig{Retention: "abc", IndexMetricsRetention: "120d"}, "30d", "120d"},
+		{"invalid override falls back to shared", rollupRetentionConfig{Retention: "60d", IndexMetricsRetention: "abc"}, "60d", "60d"},
+	}
+	for _, c := range cases {
+		retention, indexMetricsRetention := resolveRollupRetentions(c.cfg)
+		if retention != c.wantRetention || indexMetricsRetention != c.wantIndexMetricsRetention {
+			t.Errorf("%s: got (%q, %q), want (%q, %q)", c.name, retention, indexMetricsRetention, c.wantRetention, c.wantIndexMetricsRetention)
 		}
 	}
 }

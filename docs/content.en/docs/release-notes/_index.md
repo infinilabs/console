@@ -10,7 +10,7 @@ Information about release notes of INFINI Console is provided here.
 ## Latest (In development)  
 ### ❌ Breaking changes  
 ### 🚀 Features  
-- feat: configurable retention for index and shard rollup metrics (`metrics.rollup.index_metrics_retention`, default `30d`)
+- feat: configurable rollup retention: `metrics.rollup.retention` for all rollup indices (default `30d`) and `metrics.rollup.index_metrics_retention` for index and shard rollups (defaults to `metrics.rollup.retention`). Values are days or hours such as `90d` or `48h`, read when the rollup template is initialized; re-run it after a change. Existing index and shard rollup indices switch to the new policy as new rollup indices are created.
 ### 🐛 Bug fix  
 ### ✈️ Improvements  
 - chore: add native Go modules support for Console build and PR checks

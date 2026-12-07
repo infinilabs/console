@@ -821,9 +821,11 @@ func (module *Module) initializeTemplate(w http.ResponseWriter, r *http.Request,
 	}
 	baseDir := path.Join(global.Env().GetConfigDir(), "setup")
 	var (
-		dslTplFileName = "noop.tpl"
-		useCommon      = true
-		rollupEnabled  = false
+		dslTplFileName              = "noop.tpl"
+		useCommon                   = true
+		rollupEnabled               = false
+		rollupRetention             = defaultRollupRetention
+		rollupIndexMetricsRetention = defaultRollupRetention
 	)
 	if large, _ := util.VersionCompare(ver.Number, "1.12.1"); large >= 0 {
 		rollupEnabled = true
@@ -843,6 +845,8 @@ func (module *Module) initializeTemplate(w http.ResponseWriter, r *http.Request,
 			if rollupEnabled {
 				useCommon = false
 				dslTplFileName = "template_rollup.tpl"
+				rollupRetention, rollupIndexMetricsRetention = getRollupRetentions()
+				log.Infof("rollup retention [%s], index and shard rollup retention [%s]", rollupRetention, rollupIndexMetricsRetention)
 			}
 		}
 	case "alerting":
@@ -983,8 +987,10 @@ func (module *Module) initializeTemplate(w http.ResponseWriter, r *http.Request,
 			return w.Write([]byte(request.BootstrapUsername))
 		case "SETUP_DOC_TYPE":
 			return w.Write([]byte(docType))
+		case "SETUP_ROLLUP_RETENTION":
+			return w.Write([]byte(rollupRetention))
 		case "SETUP_ROLLUP_INDEX_METRICS_RETENTION":
-			return w.Write([]byte(getRollupIndexMetricsRetention()))
+			return w.Write([]byte(rollupIndexMetricsRetention))
 		}
 		//ignore unresolved variable
 		return w.Write([]byte("$[[" + tag + "]]"))
@@ -1066,29 +1072,39 @@ func initIngestUser(client elastic.API, indexPrefix string, username, password s
 	return nil
 }
 
-const defaultRollupIndexMetricsRetention = "30d"
+const defaultRollupRetention = "30d"
 
 var rollupRetentionPattern = regexp.MustCompile(`^[1-9][0-9]*[dh]$`)
 
-func getRollupIndexMetricsRetention() string {
-	cfg := struct {
-		IndexMetricsRetention string `config:"index_metrics_retention"`
-	}{IndexMetricsRetention: defaultRollupIndexMetricsRetention}
-	_, err := env.ParseConfig("metrics.rollup", &cfg)
-	if err != nil {
-		log.Warnf("failed to parse metrics.rollup config, using default retention [%s]: %v", defaultRollupIndexMetricsRetention, err)
-		return defaultRollupIndexMetricsRetention
-	}
-	return normalizeRollupRetention(cfg.IndexMetricsRetention)
+type rollupRetentionConfig struct {
+	Retention             string `config:"retention"`
+	IndexMetricsRetention string `config:"index_metrics_retention"`
 }
 
-func normalizeRollupRetention(retention string) string {
-	retention = strings.TrimSpace(retention)
-	if !rollupRetentionPattern.MatchString(retention) {
-		if retention != "" {
-			log.Warnf("invalid metrics.rollup.index_metrics_retention [%s], using default [%s]", retention, defaultRollupIndexMetricsRetention)
-		}
-		return defaultRollupIndexMetricsRetention
+func getRollupRetentions() (string, string) {
+	cfg := rollupRetentionConfig{}
+	_, err := env.ParseConfig("metrics.rollup", &cfg)
+	if err != nil {
+		log.Warnf("failed to parse metrics.rollup config, using default retention [%s]: %v", defaultRollupRetention, err)
+		return defaultRollupRetention, defaultRollupRetention
 	}
-	return retention
+	return resolveRollupRetentions(cfg)
+}
+
+func resolveRollupRetentions(cfg rollupRetentionConfig) (string, string) {
+	retention := normalizeRollupRetention("retention", cfg.Retention, defaultRollupRetention)
+	indexMetricsRetention := normalizeRollupRetention("index_metrics_retention", cfg.IndexMetricsRetention, retention)
+	return retention, indexMetricsRetention
+}
+
+func normalizeRollupRetention(key, value, fallback string) string {
+	value = strings.TrimSpace(value)
+	if value == "" {
+		return fallback
+	}
+	if !rollupRetentionPattern.MatchString(value) {
+		log.Warnf("invalid metrics.rollup.%s [%s], expected a positive number of days or hours such as 90d or 48h, using [%s]", key, value, fallback)
+		return fallback
+	}
+	return value
 }

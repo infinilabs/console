@@ -77,8 +77,7 @@ metrics:
 #  rollup:
 #    # applied when the rollup template is initialized in the setup wizard; re-run it after changing.
 #    # format: a positive number of days or hours, e.g. 90d or 48h.
-#    retention: 30d                 # all rollup_* indices
-#    index_metrics_retention: 30d   # rollup_index_stats* and rollup_shard_stats_metrics*, defaults to retention
+#    retention: 30d   # all rollup_* indices
 
 ## badger kv storage configuration
 badger:

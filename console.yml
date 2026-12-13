@@ -74,6 +74,10 @@ metrics:
     cluster_stats: true
     node_stats: true
     index_stats: true
+#  rollup:
+#    # applied when the rollup template is initialized in the setup wizard; re-run it after changing.
+#    # format: a positive number of days or hours, e.g. 90d or 48h.
+#    retention: 30d   # all rollup_* indices
 
 ## badger kv storage configuration
 badger:

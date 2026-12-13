@@ -35,6 +35,7 @@ import (
 	"net/http"
 	uri2 "net/url"
 	"path"
+	"regexp"
 	"runtime"
 	"strings"
 	"time"
@@ -820,9 +821,10 @@ func (module *Module) initializeTemplate(w http.ResponseWriter, r *http.Request,
 	}
 	baseDir := path.Join(global.Env().GetConfigDir(), "setup")
 	var (
-		dslTplFileName = "noop.tpl"
-		useCommon      = true
-		rollupEnabled  = false
+		dslTplFileName  = "noop.tpl"
+		useCommon       = true
+		rollupEnabled   = false
+		rollupRetention = defaultRollupRetention
 	)
 	if large, _ := util.VersionCompare(ver.Number, "1.12.1"); large >= 0 {
 		rollupEnabled = true
@@ -842,6 +844,8 @@ func (module *Module) initializeTemplate(w http.ResponseWriter, r *http.Request,
 			if rollupEnabled {
 				useCommon = false
 				dslTplFileName = "template_rollup.tpl"
+				rollupRetention = getRollupRetention()
+				log.Infof("rollup retention [%s]", rollupRetention)
 			}
 		}
 	case "alerting":
@@ -982,6 +986,8 @@ func (module *Module) initializeTemplate(w http.ResponseWriter, r *http.Request,
 			return w.Write([]byte(request.BootstrapUsername))
 		case "SETUP_DOC_TYPE":
 			return w.Write([]byte(docType))
+		case "SETUP_ROLLUP_RETENTION":
+			return w.Write([]byte(rollupRetention))
 		}
 		//ignore unresolved variable
 		return w.Write([]byte("$[[" + tag + "]]"))
@@ -1061,4 +1067,32 @@ func initIngestUser(client elastic.API, indexPrefix string, username, password s
 		return fmt.Errorf("failed to create ingest user: %w", err)
 	}
 	return nil
+}
+
+const defaultRollupRetention = "30d"
+
+var rollupRetentionPattern = regexp.MustCompile(`^[1-9][0-9]*[dh]$`)
+
+func getRollupRetention() string {
+	cfg := struct {
+		Retention string `config:"retention"`
+	}{}
+	_, err := env.ParseConfig("metrics.rollup", &cfg)
+	if err != nil {
+		log.Warnf("failed to parse metrics.rollup config, using default retention [%s]: %v", defaultRollupRetention, err)
+		return defaultRollupRetention
+	}
+	return normalizeRollupRetention(cfg.Retention)
+}
+
+func normalizeRollupRetention(value string) string {
+	value = strings.TrimSpace(value)
+	if value == "" {
+		return defaultRollupRetention
+	}
+	if !rollupRetentionPattern.MatchString(value) {
+		log.Warnf("invalid metrics.rollup.retention [%s], expected a positive number of days or hours such as 30d or 48h, using [%s]", value, defaultRollupRetention)
+		return defaultRollupRetention
+	}
+	return value
 }
